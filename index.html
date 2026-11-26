@@ -622,7 +622,7 @@ function vReminders(){
 }
 
 // ---------- Coach IA ----------
-const COACH_IDEAS=["Je veux plus de bras","J'ai mal à l'épaule au développé couché","Je n'ai que 45 min par séance","Ma salle n'a pas de barre de traction"];
+const COACH_IDEAS=["Je veux plus de bras","J'ai mal à l'épaule","Je n'ai que 30 min","Remplace les tractions","Plus de cardio"];
 function progSummary(prog){return prog.order.map(k=>{const s=prog.sessions[k];return {k,n:s.n,items:s.cardio?["Cardio 25-45 min"]:s.ex.map(e=>`${e.n} · ${e.s}×${e.lo}-${e.hi}`)}})}
 function coachRules(){
   const cur={order:ORDER,sessions:PROG};
@@ -646,8 +646,105 @@ function coachError(code){
     refused:"Je ne peux pas répondre à ça. Reformule ta demande.",empty_completion:"Pas de réponse. Reformule ta demande.",
     invalid_json:"La réponse était illisible. Réessaie.",prompt_too_large:"La conversation est trop longue. Efface-la et recommence."})[code]||"Problème de connexion. Réessaie.";
 }
+// ---------- Coach intégré (sans IA) : règles pour les demandes courantes ----------
+const ACC=new RegExp("["+String.fromCharCode(0x300)+"-"+String.fromCharCode(0x36f)+"]","g");
+const norm=s=>String(s).toLowerCase().normalize("NFD").replace(ACC,"").replace(/[’']/g," ");
+const LIB={
+ dcn:{id:"dcn",n:"Développé couché haltères",s:3,lo:8,hi:10,r:120,inc:2,t:"Prise neutre possible (paumes face à face) : plus doux pour les épaules. Kg = une haltère."},
+ dim:{id:"dim",n:"Développé incliné à la machine",s:3,lo:8,hi:12,r:90,inc:2.5,t:"Dos collé au dossier, pousse sans verrouiller les coudes."},
+ dmm:{id:"dmm",n:"Développé épaules à la machine",s:3,lo:8,hi:12,r:90,inc:2.5,t:"Trajectoire guidée, plus facile à contrôler qu'avec des haltères."},
+ elc:{id:"elc",n:"Élévations latérales à la poulie",s:3,lo:12,hi:15,r:60,inc:1.25,t:"Un bras à la fois, poulie basse, monte jusqu'à l'épaule."},
+ etc:{id:"etc",n:"Extension triceps à la corde",s:3,lo:10,hi:12,r:60,inc:2.5,t:"Écarte la corde en bas du mouvement, coudes fixes."},
+ tv:{id:"tv",n:"Tirage vertical poulie",s:3,lo:8,hi:12,r:90,inc:2.5,t:"Tire la barre vers le haut de la poitrine, poitrine sortie."},
+ rmp:{id:"rmp",n:"Rowing assis machine poitrine appuyée",s:3,lo:8,hi:12,r:90,inc:2.5,t:"La poitrine reste contre l'appui : le bas du dos est protégé."},
+ oi:{id:"oi",n:"Oiseau à la machine",s:3,lo:12,hi:15,r:60,inc:2.5,t:"Pec deck à l'envers : ouvre les bras en serrant les omoplates."},
+ cm:{id:"cm",n:"Curl marteau",s:3,lo:10,hi:12,r:60,inc:1,t:"Pouces vers le haut, sans balancer."},
+ cpu:{id:"cpu",n:"Curl pupitre à la machine",s:3,lo:10,hi:12,r:60,inc:2.5,t:"Bras posés sur le pupitre : impossible de tricher avec l'élan."},
+ baf:{id:"baf",n:"Barre au front",s:3,lo:10,hi:12,r:75,inc:2.5,t:"Coudes pointés vers le plafond, ils ne s'écartent pas."},
+ ep:{id:"ep",n:"Écarté poulie vis-à-vis",s:3,lo:12,hi:15,r:60,inc:2.5,t:"Bras légèrement fléchis, serre les pecs au centre."},
+ pd:{id:"pd",n:"Pec deck (butterfly)",s:3,lo:12,hi:15,r:60,inc:2.5,t:"Ramène les bras devant toi, contrôle le retour."},
+ rgc:{id:"rgc",n:"Relevés de genoux à la chaise romaine",s:3,lo:10,hi:15,r:45,inc:0,t:"Dos collé au dossier, monte les genoux sans balancer."},
+ cma:{id:"cma",n:"Crunch à la machine",s:3,lo:12,hi:15,r:45,inc:2.5,t:"Assis, enroule le buste vers les genoux en expirant."}
+};
+const ALT={dc:"dcn",dih:"dim",dmh:"dmm",el:"elc",etp:"etc",tr:"tv",rb:"rmp",fp:"oi",ch:"cm",cm:"cpu",cma:"rgc",rgc:"cma",ep:"pd",pd:"ep",baf:"etc",dcn:"dim",tv:"rmp",dmm:"elc",rap:"rmp"};
+const KW=[["dc",/couche|bench/],["dih",/incline/],["dmh",/militaire|developpe (des )?epaule/],["el",/laterale/],["etp",/extension|triceps/],["tr",/traction/],["rb",/rowing/],["fp",/face ?pull/],["cm",/marteau/],["ch",/curl/],["cma",/crunch|abdo/],["ep",/ecarte/],["baf",/barre au front/]];
+function fitTime(s,target){
+  for(let g=0;g<40&&estMin(s)>target;g++){
+    const r=s.ex.filter(e=>e.r>60).sort((a,b)=>b.r-a.r)[0];
+    if(r){r.r-=30;continue}
+    const k=[...s.ex].reverse().find(e=>e.s>2);
+    if(k){k.s--;continue}
+    if(s.ex.length>3){s.ex.pop();continue}
+    break;
+  }
+}
+function swapEx(prog,id,changes){
+  const alt=LIB[ALT[id]];if(!alt)return false;
+  let done=false;
+  for(const k of prog.order){const s=prog.sessions[k];const i=s.ex.findIndex(e=>e.id===id);
+    if(i>=0&&!s.ex.some(e=>e.id===alt.id)){const old=s.ex[i];s.ex[i]={...alt,s:Math.min(old.s,alt.s)};changes.push(`${old.n} → ${alt.n}`);done=true}}
+  return done;
+}
+function addEx(prog,kind,ex,changes){
+  const k=prog.order.find(k=>!prog.sessions[k].cardio&&(kind==="push"?/pouss|pec|epaule/.test(norm(prog.sessions[k].n+prog.sessions[k].sub)):/tirage|dos|biceps/.test(norm(prog.sessions[k].n+prog.sessions[k].sub))))
+    ||prog.order.find(k=>!prog.sessions[k].cardio);
+  if(!k)return;const s=prog.sessions[k];
+  if(s.ex.some(e=>e.id===ex.id)){changes.push(`${ex.n} est déjà dans ${s.n}`);return}
+  s.ex.push({...ex});fitTime(s,45);changes.push(`+ ${ex.n} dans ${s.n}`);
+}
+function localCoach(text){
+  const t=norm(text),prog=JSON.parse(JSON.stringify({order:ORDER,sessions:PROG})),ch=[],tips=[];
+  const pain=/mal|douleur|bless|tendin|gene|craque/.test(t);
+  if(pain&&/epaule/.test(t)){["dc","dmh","baf"].forEach(id=>swapEx(prog,id,ch));if(!prog.order.some(k=>prog.sessions[k].ex.some(e=>e.id==="fp"||e.id==="oi")))addEx(prog,"pull",LIB.oi,ch);tips.push("Pour l'épaule : charges plus légères, amplitude sans douleur, et pas de mouvement au-dessus de la tête tant que ça tire.")}
+  if(pain&&/coude/.test(t)){["baf","etp","ch"].forEach(id=>swapEx(prog,id,ch));tips.push("Pour le coude : prise neutre (pouces vers le haut) et descente lente.")}
+  if(pain&&/dos|lombaire|reins/.test(t)){swapEx(prog,"rb",ch);swapEx(prog,"dmh",ch);tips.push("Pour le dos : exercices avec appui (machine, banc), ventre gainé.")}
+  if(pain&&/poignet/.test(t)){["dc","rb","baf"].forEach(id=>swapEx(prog,id,ch));tips.push("Pour les poignets : haltères ou machines plutôt que la barre droite.")}
+  if(pain)tips.push("Si la douleur est forte ou dure plus d'une semaine, va voir un médecin ou un kiné.");
+  const swapWords=/remplace|change|enleve|retire|supprime|pas de |n aime pas|deteste|occupe|pas dispo|y a pas|marche pas|trop dur|j arrive pas|peux pas/;
+  if(!pain&&swapWords.test(t)){
+    for(const [id,re] of KW)if(re.test(t)&&prog.order.some(k=>prog.sessions[k].ex.some(e=>e.id===id)))swapEx(prog,id,ch);
+    if(/traction/.test(t)&&!ch.length)swapEx(prog,"tr",ch);
+  }
+  const more=/plus de |davantage|muscler|gros(ses)? |developper|travailler|insister/.test(t);
+  if(more&&/bras|biceps/.test(t))addEx(prog,"pull",prog.order.some(k=>prog.sessions[k].ex.some(e=>e.id==="cm"))?LIB.cpu:LIB.cm,ch);
+  if(more&&/bras|triceps/.test(t))addEx(prog,"push",LIB.baf,ch);
+  if(more&&/pec|torse|poitrine/.test(t))addEx(prog,"push",prog.order.some(k=>prog.sessions[k].ex.some(e=>e.id==="ep"))?LIB.pd:LIB.ep,ch);
+  if(more&&/epaule/.test(t)&&!pain)addEx(prog,"pull",LIB.oi,ch);
+  if(more&&/dos/.test(t)&&!pain)addEx(prog,"pull",LIB.tv,ch);
+  if(more&&/abdo|ventre/.test(t))addEx(prog,"pull",LIB.rgc,ch);
+  const mm=t.match(/(\d{2})\s*(min|mn|minutes)/);
+  if(/moins de temps|pas le temps|presse|plus court|raccourci|rapide/.test(t)||(mm&&+mm[1]<45)){
+    const target=mm?Math.max(20,Math.min(44,+mm[1])):35;
+    for(const k of prog.order)if(!prog.sessions[k].cardio){const before=estMin(prog.sessions[k]);fitTime(prog.sessions[k],target);const after=estMin(prog.sessions[k]);if(after<before)ch.push(`${prog.sessions[k].n} : ${before} → ${after} min`)}
+  }
+  if(/plus de cardio|plus d endurance|perdre du gras|secher/.test(t)&&!prog.order.includes("CB")){
+    prog.sessions.CB={n:"Cardio 2",sub:"Endurance · jambes et cœur",c:"green",cardio:true,ex:[]};
+    const i=prog.order.findIndex(k=>!prog.sessions[k].cardio);prog.order.splice(i>=0?i+1:prog.order.length,0,"CB");ch.push("+ une 2e séance de cardio dans la rotation");
+  }
+  if(/moins de cardio|pas de cardio|sans cardio/.test(t)){
+    const before=prog.order.length;prog.order=prog.order.filter(k=>!prog.sessions[k].cardio);
+    if(prog.order.length&&prog.order.length<before){ch.push("Cardio retiré de la rotation");tips.push("Garde quand même 10 min de vélo ou de tapis incliné en fin de séance : c'est bon pour le cœur et pour récupérer.")}
+    else prog.order=JSON.parse(JSON.stringify(ORDER));
+  }
+  if(/programme de base|reinitialis|reset|comme avant|d origine/.test(t))return {reply:"Pour revenir au programme de base, va dans l'onglet Programme et touche « Revenir au programme de base ».",prog:null};
+  if(!ch.length){
+    if(/trop facile/.test(t))tips.push("Si c'est trop facile, monte la charge dès que tu fais le haut de la fourchette sur toutes les séries : l'appli te le propose automatiquement.");
+    else if(/trop dur|fatigue|epuise|courbature/.test(t))tips.push("Si c'est trop dur : baisse la charge de 10 %, garde la technique propre, et dors au moins 7 h. Les courbatures passent en 2 à 3 jours.");
+    else if(/seance|fois par semaine|jours?/.test(t)&&/\d/.test(t))tips.push("Le nombre de séances par semaine se règle dans l'onglet Programme, avec tes jours d'entraînement. Les séances tournent toujours dans le même ordre.");
+    else if(/proteine|manger|nutrition|repas/.test(t))tips.push("Pour prendre du muscle : environ 1,6 g de protéines par kg de poids du corps par jour, réparties sur 3 ou 4 repas, et un léger surplus de calories.");
+    if(!tips.length)return {reply:"Je suis le coach intégré, sans IA : je comprends les demandes courantes. Par exemple « j'ai mal à l'épaule », « plus de bras », « je n'ai que 30 min », « remplace les tractions », « plus de cardio ». Pour une question plus libre, utilise le coach IA sur claude.ai.",prog:null};
+    return {reply:tips.join("\n"),prog:null};
+  }
+  let p=null;try{p=normalizeProg(prog)}catch(e){return {reply:"Je n'ai pas réussi à adapter le programme. Reformule ta demande.",prog:null}}
+  return {reply:"Voici ce que je change :\n• "+ch.join("\n• ")+(tips.length?"\n\n"+tips.join("\n"):""),prog:p};
+}
 async function coachSend(text){
-  text=text.trim();if(!text||!sampleFn||S.thinking)return;
+  text=text.trim();if(!text||S.thinking)return;
+  if(!sampleFn||S.coachOff){
+    S.chat.push({role:"user",content:text});S.coachDraft="";S.coachErr="";
+    const r=localCoach(text);S.chat.push({role:"assistant",content:r.reply,prog:r.prog,status:r.prog?"pending":null});
+    S.chat=S.chat.slice(-30);lsSet("chat",S.chat);render();scrollEnd();return;
+  }
   S.chat.push({role:"user",content:text});S.coachDraft="";S.coachErr="";S.thinking=true;render();scrollEnd();
   coachCtl=new AbortController();
   try{
@@ -666,8 +763,7 @@ async function coachSend(text){
 }
 function scrollEnd(){if(S.tab==="coach")window.scrollTo(0,document.body.scrollHeight)}
 function vCoach(){
-  if(S.coachOff&&!sampleFn)return `<div class="card stack"><h3>Coach</h3><p style="margin:0">Le coach IA n'est pas disponible ici. Ouvre l'appli depuis claude.ai, connecté à ton compte, et autorise-la à utiliser Claude.</p></div>`;
-  if(S.coachOff)return `<div class="card stack"><h3>Coach</h3><p style="margin:0">Tu n'as pas autorisé l'appli à utiliser Claude. Pour activer le coach, recharge la page et accepte la demande.</p></div>`;
+  const local=!sampleFn||S.coachOff;
   const msgs=S.chat.map((m,i)=>{
     let h=`<div class="msg ${m.role}">${esc(m.content)}</div>`;
     if(m.prog){
@@ -678,8 +774,8 @@ function vCoach(){
     }
     return h;
   }).join("");
-  return `<div class="card stack"><h3>Coach</h3>
-    <p class="mut" style="margin:0">Dis-moi ce que tu veux changer : une douleur, une machine qui manque, moins de temps, plus de bras… Je te propose un nouveau programme, et tu choisis de l'appliquer ou non.</p>
+  return `<div class="card stack"><div class="row" style="justify-content:space-between"><h3>Coach</h3><span class="tag">${local?"Coach intégré · sans IA":"Coach IA"}</span></div>
+    <p class="mut" style="margin:0">Dis-moi ce que tu veux changer : une douleur, une machine qui manque, moins de temps, plus de bras… Je te propose un nouveau programme, et tu choisis de l'appliquer ou non.${local?" Ce coach fonctionne sans internet et comprend les demandes courantes.":""}</p>
     ${S.chat.length?"":`<div class="chips">${COACH_IDEAS.map(t=>`<button type="button" class="chip" data-act="idea" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div>`}</div>
   <div class="msgs">${msgs}${S.thinking?`<div class="msg assistant think">Je réfléchis…</div>`:""}</div>
   ${S.coachErr?`<p class="mut" style="margin:0">${esc(S.coachErr)}</p>`:""}
