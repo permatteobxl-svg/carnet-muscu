@@ -287,24 +287,109 @@ function queue(fn){writeChain=writeChain.then(fn).catch(e=>{console.error(e);set
 function saveProfile(){
   if(S.mode==="cloud")return queue(()=>profRef.set(JSON.parse(JSON.stringify(S.profile))).then(()=>setStatus("Synchronisé")));
   lsSet("profile",S.profile);
+  if(S.mode==="fire")return queue(()=>FB.saveProfile(JSON.parse(JSON.stringify(S.profile))).then(()=>setStatus("Synchronisé")));
 }
 function saveSession(s){
   if(S.mode==="cloud")return queue(()=>sesCol.doc(s.id).set(s).then(()=>setStatus("Synchronisé")));
   S.sessions.push(s);S.sessions.sort((a,b)=>a.date<b.date?-1:1);lsSet("sessions",S.sessions);
+  if(S.mode==="fire")return queue(()=>FB.saveSession(s).then(()=>setStatus("Synchronisé")));
 }
 function deleteSession(id){
   if(S.mode==="cloud")return queue(()=>sesCol.doc(id).delete());
   S.sessions=S.sessions.filter(s=>s.id!==id);lsSet("sessions",S.sessions);
+  if(S.mode==="fire")return queue(()=>FB.deleteSession(id));
 }
 function useLocal(msg){
   S.mode="local";
   S.sessions=lsGet("sessions")||[];
   S.profile={...S.profile,...(lsGet("profile")||{})};
-  applyProg();setStatus(msg);render();checkRemoteProg();
+  applyProg();setStatus(msg);render();
 }
-// Programme envoyé par le GPT personnalisé (fichier programme.json du dépôt GitHub)
+
+// ---------- Firebase (version iPhone) : connexion Google, sauvegarde synchronisée, coach Gemini ----------
+const FB_CONFIG={apiKey:"AIzaSyC64K4U6R4sWUmeciJUPOtNs6D6UAFdKsw",authDomain:"carnet-muscu-48d8f.firebaseapp.com",projectId:"carnet-muscu-48d8f",storageBucket:"carnet-muscu-48d8f.firebasestorage.app",messagingSenderId:"138453884880",appId:"1:138453884880:web:9ea214072d801bdefee3d5"};
+const GEMINI_MODELS=["gemini-flash-lite-latest","gemini-2.5-flash-lite","gemini-flash-latest"];
+async function startFirebase(){
+  if(!/(github\.io|\.web\.app|firebaseapp\.com|localhost|127\.0\.0\.1)$/.test(location.hostname))return;
+  try{
+    const V="https://www.gstatic.com/firebasejs/13.4.0/firebase-";
+    const [A,Au,F,AI]=await Promise.all(["app","auth","firestore","ai"].map(m=>import(V+m+".js")));
+    const app=A.initializeApp(FB_CONFIG);
+    const auth=Au.getAuth(app),db=F.getFirestore(app),ai=AI.getAI(app,{backend:new AI.GoogleAIBackend()});
+    const u=()=>auth.currentUser;
+    window.FB={
+      ask:async(system,turns)=>{
+        const contents=turns.map(t=>({role:t.role==="assistant"?"model":"user",parts:[{text:String(t.content)}]}));
+        let last;
+        for(const name of GEMINI_MODELS){
+          try{
+            const m=AI.getGenerativeModel(ai,{model:name,systemInstruction:system,generationConfig:{responseMimeType:"application/json",temperature:0.6}});
+            const r=await Promise.race([m.generateContent({contents}),new Promise((_,rej)=>setTimeout(()=>rej(Object.assign(new Error("délai dépassé"),{code:"timeout"})),30000))]);
+            return r.response.text();
+          }catch(e){
+            last=e;const s=String((e&&(e.message||e.code))||e);
+            if(/429|RESOURCE_EXHAUSTED|quota/i.test(s)){e.code="quota";continue}
+            if(/app.?check|PERMISSION_DENIED|API key|401|403/i.test(s)){e.code="gemini_key";throw e}
+          }
+        }
+        throw last;
+      },
+      signIn:async()=>{
+        const p=new Au.GoogleAuthProvider();
+        try{await Au.signInWithPopup(auth,p)}
+        catch(e){if(/popup|operation-not-supported|web-storage/i.test(e.code||""))await Au.signInWithRedirect(auth,p);else throw e}
+      },
+      signOut:()=>Au.signOut(auth),
+      saveProfile:p=>F.setDoc(F.doc(db,"users",u().uid),p),
+      saveSession:s=>F.setDoc(F.doc(db,"users",u().uid,"seances",s.id),s),
+      deleteSession:id=>F.deleteDoc(F.doc(db,"users",u().uid,"seances",id))
+    };
+    Au.getRedirectResult(auth).catch(e=>{S.fbErr=fbErrText(e);render()});
+    let unsubs=[];
+    Au.onAuthStateChanged(auth,async user=>{
+      unsubs.forEach(f=>f());unsubs=[];
+      if(!user){S.fbState="out";S.fbEmail="";if(S.mode==="fire")useLocal("Enregistré sur cet appareil");else render();return}
+      S.fbState="in";S.fbEmail=user.email||"";S.fbErr="";
+      const pref=F.doc(db,"users",user.uid);
+      try{
+        const snap=await F.getDoc(pref);
+        if(!snap.exists()){
+          // Premier passage : on envoie ce qui était enregistré sur cet appareil
+          const batch=F.writeBatch(db);
+          batch.set(pref,JSON.parse(JSON.stringify({...S.profile,...(lsGet("profile")||{})})));
+          for(const s of (lsGet("sessions")||[]).slice(-450))batch.set(F.doc(db,"users",user.uid,"seances",s.id),s);
+          await batch.commit();
+        }
+      }catch(e){console.warn(e)}
+      S.mode="fire";setStatus("Synchronisé");
+      unsubs.push(F.onSnapshot(F.query(F.collection(db,"users",user.uid,"seances"),F.orderBy("date","asc")),snap=>{
+        S.sessions=snap.docs.map(d=>d.data());lsSet("sessions",S.sessions);render();
+      },()=>setStatus("Données indisponibles")));
+      unsubs.push(F.onSnapshot(pref,snap=>{
+        if(snap.exists()){S.profile={...S.profile,...snap.data()};lsSet("profile",S.profile);applyProg();render()}
+      },()=>{}));
+      render();
+    });
+    render();
+  }catch(e){console.warn("Firebase indisponible",e)}
+}
+function fbErrText(e){
+  const c=(e&&e.code)||"";
+  if(/popup-closed|cancelled-popup/.test(c))return "";
+  if(/unauthorized-domain/.test(c))return "Ce site n'est pas encore autorisé pour la connexion Google.";
+  if(/network/.test(c))return "Pas de connexion internet. Réessaie.";
+  return "La connexion Google n'a pas marché. Réessaie.";
+}
+function vAccountCard(){
+  if(!window.FB||S.fbState!=="out")return "";
+  return `<div class="card stack"><div class="row" style="justify-content:space-between"><h3>Sauvegarde ton carnet</h3><span class="tag">Google</span></div>
+    <p class="mut" style="margin:0">Connecte-toi avec ton compte Google : tes séances, tes charges et ton programme sont sauvegardés et synchronisés entre ton iPhone et ton Mac.</p>
+    ${S.fbErr?`<p class="mut" style="margin:0">${esc(S.fbErr)}</p>`:""}
+    <button type="button" class="btn" data-act="fbin">Se connecter avec Google</button></div>`;
+}
+// (ancien lien avec le GPT personnalisé : désactivé)
 async function checkRemoteProg(){
-  if(!/\.github\.io$/.test(location.hostname))return;
+  return;
   const owner=location.hostname.split(".")[0],repo=location.pathname.split("/")[1]||"";
   let j=null;
   try{const r=await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/programme.json`,{headers:{Accept:"application/vnd.github.raw+json"},cache:"no-store"});if(r.ok)j=await r.json()}catch(e){}
@@ -331,7 +416,7 @@ ${JSON.stringify({order:ORDER,sessions:PROG})}`;
 }
 async function init(){
   S.draft=lsGet("draft");S.chat=lsGet("chat")||[];
-  if(!window.claude||!window.claude.use){S.coachOff=true;useLocal("Enregistré sur cet appareil");return}
+  if(!window.claude||!window.claude.use){S.coachOff=true;useLocal("Enregistré sur cet appareil");startFirebase();return}
   window.claude.use("sample").then(f=>{sampleFn=f;if(!f)S.coachOff=true;if(S.tab==="coach")render()}).catch(()=>{S.coachOff=true});
   try{
     const [d,u]=await Promise.all([window.claude.use("db"),window.claude.use("user")]);
@@ -483,6 +568,7 @@ function vSeance(){
   if(p.cardio){const c=cardioSuggest();body=`<ul class="exlist"><li><div class="n">${esc(c.act)}<div class="mut" style="font-size:.8rem">${esc(c.txt)}</div></div><div class="r">${c.min} min</div></li></ul>`}
   else body=`<ul class="exlist">${p.ex.map(e=>{const s=suggest(e.id);return `<li><div class="n">${esc(e.n)}<div class="mut" style="font-size:.8rem">${e.s} × ${e.lo}-${e.hi} · repos ${restTxt(e.r)}</div></div>${playBtn(e.id)}<div class="r">${s.kg!=null?`${fmt(s.kg)} kg${s.up?" ↑":""}`:`<span class="mut">à tester</span>`}</div></li>`}).join("")}</ul>`;
   return `${S.remoteNote?`<div class="card stack" style="border-color:rgba(155,92,255,.6)"><span class="tag">Coach GPT</span><p style="margin:0"><b>Programme mis à jour.</b> ${esc(S.remoteNote)}</p><button type="button" class="btn small sec" data-act="rnok" style="align-self:flex-start">OK</button></div>`:""}
+  ${vAccountCard()}
   ${vWeek()}
   <div class="nudge">${esc(nudge())}</div>
   <div class="card stack">
@@ -600,7 +686,10 @@ function vProgres(){
 }
 function vProgramme(){
   const days=S.profile.days||[],custom=!!S.profile.prog;
-  return `<div class="card stack"><h3>Mes jours d'entraînement</h3>
+  return `${window.FB?(S.fbState==="in"
+      ?`<div class="card row" style="justify-content:space-between"><div style="min-width:0"><div class="lbl">Compte</div><div style="overflow-wrap:anywhere">${esc(S.fbEmail)} · sauvegardé et synchronisé</div></div><button type="button" class="btn small sec" data-act="fbout">Se déconnecter</button></div>`
+      :vAccountCard()):""}
+  <div class="card stack"><h3>Mes jours d'entraînement</h3>
     <p class="mut" style="margin:0">Ton objectif de la semaine = le nombre de jours choisis. Le jour J, l'onglet Séance te le rappelle.</p>
     <div class="chips">${JOURS.map((j,i)=>`<button type="button" class="chip" data-act="day" data-i="${i}" aria-pressed="${days.includes(i)}">${j}</button>`).join("")}</div></div>
   ${vReminders()}
@@ -782,18 +871,13 @@ async function geminiSend(text){
   try{
     const turns=S.chat.slice(-12).map(m=>({role:m.role,content:m.role==="assistant"&&m.prog?`${m.content}\n[J'ai proposé une nouvelle version du programme${m.status==="applied"?", qu'il a appliquée":m.status==="ignored"?", qu'il a refusée":""}.]`:m.content}));
     while(turns.length&&turns[0].role!=="user")turns.shift();
-    const r=await fetch(COACH_URL,{method:"POST",signal:coachCtl.signal,headers:{"Content-Type":"application/json","X-Coach-Key":S.coachKey},body:JSON.stringify({system:coachRules(),messages:turns})});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok){
-      const e=new Error(d.error||("HTTP "+r.status));e.code=d.code||"http";throw e;
-    }
+    const d={text:await FB.ask(coachRules(),turns)};
     const j=parseLoose(d.text);
     let reply=j&&typeof j.reply==="string"&&j.reply.trim()?j.reply.trim():(j?"C'est noté.":String(d.text||"").slice(0,1500)),prog=null;
     if(j&&j.program){try{prog=normalizeProg(j.program)}catch(e){reply+="\n\n(Ma proposition de programme n'était pas valide. Redemande-moi.)"}}
     S.chat.push({role:"assistant",content:reply,prog,status:prog?"pending":null});
   }catch(e){
     if(e.name==="AbortError"){const last=S.chat.pop();S.coachDraft=last?last.content:""}
-    else if(e.code==="bad_key"){S.chat.pop();S.coachDraft=text;S.coachKey="";lsSet("coachKey","");S.coachErr="Code coach incorrect. Entre-le à nouveau."}
     else if(e.code==="quota"){const r=localCoach(text);S.chat.push({role:"assistant",content:"Quota gratuit de Gemini atteint pour aujourd'hui : je réponds avec le coach intégré.\n\n"+r.reply,prog:r.prog,status:r.prog?"pending":null})}
     else{const last=S.chat.pop();S.coachDraft=last?last.content:"";S.coachErr=e.code==="gemini_key"||e.code==="no_gemini"?"Le serveur n'arrive pas à utiliser la clé Gemini. Vérifie GEMINI_API_KEY dans Cloudflare.":"Le coach IA ne répond pas (connexion ou serveur). Réessaie dans un moment."}
   }finally{
@@ -802,7 +886,7 @@ async function geminiSend(text){
 }
 async function coachSend(text){
   text=text.trim();if(!text||S.thinking)return;
-  if((!sampleFn||S.coachOff)&&S.coachKey)return geminiSend(text);
+  if((!sampleFn||S.coachOff)&&window.FB)return geminiSend(text);
   if(!sampleFn||S.coachOff){
     S.chat.push({role:"user",content:text});S.coachDraft="";S.coachErr="";
     const r=localCoach(text);S.chat.push({role:"assistant",content:r.reply,prog:r.prog,status:r.prog?"pending":null});
@@ -826,7 +910,7 @@ async function coachSend(text){
 }
 function scrollEnd(){if(S.tab==="coach")window.scrollTo(0,document.body.scrollHeight)}
 function vCoach(){
-  const gem=(!sampleFn||S.coachOff)&&!!S.coachKey;
+  const gem=(!sampleFn||S.coachOff)&&!!window.FB;
   const local=(!sampleFn||S.coachOff)&&!gem;
   const msgs=S.chat.map((m,i)=>{
     let h=`<div class="msg ${m.role}">${esc(m.content)}</div>`;
@@ -848,16 +932,7 @@ function vCoach(){
     ${S.thinking?`<button type="button" class="btn sec" data-act="stop">Stop</button>`:`<button type="submit" class="btn">Envoyer</button>`}
   </form>
   ${S.chat.length&&!S.thinking?`<button type="button" class="btn small sec" data-act="clearchat" style="align-self:center">Effacer la conversation</button>`:""}
-  ${(!sampleFn||S.coachOff)?(S.coachKey
-    ?`<button type="button" class="btn small sec" data-act="forgetkey" style="align-self:center">Désactiver le coach IA Gemini sur cet appareil</button>`
-    :`<div class="card stack"><div class="row" style="justify-content:space-between"><h3>Coach IA gratuit</h3><span class="tag">Gemini</span></div>
-      <p class="mut" style="margin:0">Entre ton code coach une seule fois : le coach répondra avec une vraie IA (Google Gemini, gratuit, nombre de messages limité par jour). Le code reste sur cet appareil.</p>
-      <div class="row"><input class="inp" id="coachKeyIn" type="password" autocomplete="off" placeholder="Code coach" aria-label="Code coach" style="flex:1;min-width:0"><button type="button" class="btn small" data-act="savekey">Activer</button></div></div>`):""}
-  <div class="card stack"><div class="row" style="justify-content:space-between"><h3>Coach GPT</h3><span class="tag">ChatGPT</span></div>
-    <p class="mut" style="margin:0">Copie ton résumé (séances, poids, programme) et colle-le dans ton GPT « Coach muscu » : il voit tes progrès et peut envoyer un nouveau programme directement dans l'appli.</p>
-    <button type="button" class="btn sec" data-act="copysum">Copier mon résumé pour le coach GPT</button>
-    <p class="mut" id="sumMsg" style="margin:0" hidden></p>
-    <textarea id="sumBox" class="inp" rows="4" readonly hidden style="width:100%;font-size:.75rem"></textarea></div>`;
+  ${gem?`<p class="mut" style="margin:0;font-size:.8rem;text-align:center">Coach Google Gemini, gratuit avec un nombre de messages limité par jour. Ne lui donne pas d'informations médicales personnelles.</p>`:""}`;
 }
 
 // ---------- Actions ----------
@@ -963,6 +1038,8 @@ $("#main").addEventListener("click",e=>{
   else if(a==="resetyes"){delete S.profile.prog;S.confirmReset=false;applyProg();saveProfile();render()}
   else if(a==="move"){openMove(b.dataset.ex)}
   else if(a==="rnok"){S.remoteNote="";render()}
+  else if(a==="fbin"){S.fbErr="";FB.signIn().catch(e=>{S.fbErr=fbErrText(e);render()})}
+  else if(a==="fbout"){FB.signOut()}
   else if(a==="savekey"){const v=($("#coachKeyIn").value||"").trim();if(!v){$("#coachKeyIn").focus();return}S.coachKey=v;lsSet("coachKey",v);S.coachErr="";render()}
   else if(a==="forgetkey"){S.coachKey="";lsSet("coachKey","");render()}
   else if(a==="copysum"){

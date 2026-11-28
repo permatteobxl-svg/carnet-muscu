@@ -1,7 +1,0 @@
-# Déploiement automatique du serveur « carnet-muscu » par Cloudflare (Workers Builds).
-# Le serveur est mcp/worker.js. Les secrets (GITHUB_TOKEN, MCP_KEY, GEMINI_API_KEY, COACH_KEY)
-# restent dans le tableau de bord Cloudflare et ne sont jamais dans ce dépôt.
-name = "carnet-muscu"
-main = "mcp/worker.js"
-compatibility_date = "2026-11-01"
-workers_dev = true
