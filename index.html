@@ -766,8 +766,43 @@ function localCoach(text){
   let p=null;try{p=normalizeProg(prog)}catch(e){return {reply:"Je n'ai pas réussi à adapter le programme. Reformule ta demande.",prog:null}}
   return {reply:"Voici ce que je change :\n• "+ch.join("\n• ")+(tips.length?"\n\n"+tips.join("\n"):""),prog:p};
 }
+// ---------- Coach IA gratuit : Google Gemini via le serveur Cloudflare ----------
+const COACH_URL="https://carnet-muscu.permatteo-bxl.workers.dev/coach";
+S.coachKey=lsGet("coachKey")||"";
+function parseLoose(t){
+  t=String(t||"").trim().replace(/^```(?:json)?\s*/i,"").replace(/```\s*$/,"");
+  try{return JSON.parse(t)}catch(e){}
+  const a=t.indexOf("{"),b=t.lastIndexOf("}");
+  if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1))}catch(e){}}
+  return null;
+}
+async function geminiSend(text){
+  S.chat.push({role:"user",content:text});S.coachDraft="";S.coachErr="";S.thinking=true;render();scrollEnd();
+  coachCtl=new AbortController();
+  try{
+    const turns=S.chat.slice(-12).map(m=>({role:m.role,content:m.role==="assistant"&&m.prog?`${m.content}\n[J'ai proposé une nouvelle version du programme${m.status==="applied"?", qu'il a appliquée":m.status==="ignored"?", qu'il a refusée":""}.]`:m.content}));
+    while(turns.length&&turns[0].role!=="user")turns.shift();
+    const r=await fetch(COACH_URL,{method:"POST",signal:coachCtl.signal,headers:{"Content-Type":"application/json","X-Coach-Key":S.coachKey},body:JSON.stringify({system:coachRules(),messages:turns})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){
+      const e=new Error(d.error||("HTTP "+r.status));e.code=d.code||"http";throw e;
+    }
+    const j=parseLoose(d.text);
+    let reply=j&&typeof j.reply==="string"&&j.reply.trim()?j.reply.trim():(j?"C'est noté.":String(d.text||"").slice(0,1500)),prog=null;
+    if(j&&j.program){try{prog=normalizeProg(j.program)}catch(e){reply+="\n\n(Ma proposition de programme n'était pas valide. Redemande-moi.)"}}
+    S.chat.push({role:"assistant",content:reply,prog,status:prog?"pending":null});
+  }catch(e){
+    if(e.name==="AbortError"){const last=S.chat.pop();S.coachDraft=last?last.content:""}
+    else if(e.code==="bad_key"){S.chat.pop();S.coachDraft=text;S.coachKey="";lsSet("coachKey","");S.coachErr="Code coach incorrect. Entre-le à nouveau."}
+    else if(e.code==="quota"){const r=localCoach(text);S.chat.push({role:"assistant",content:"Quota gratuit de Gemini atteint pour aujourd'hui : je réponds avec le coach intégré.\n\n"+r.reply,prog:r.prog,status:r.prog?"pending":null})}
+    else{const last=S.chat.pop();S.coachDraft=last?last.content:"";S.coachErr=e.code==="gemini_key"||e.code==="no_gemini"?"Le serveur n'arrive pas à utiliser la clé Gemini. Vérifie GEMINI_API_KEY dans Cloudflare.":"Le coach IA ne répond pas (connexion ou serveur). Réessaie dans un moment."}
+  }finally{
+    S.thinking=false;S.chat=S.chat.slice(-30);lsSet("chat",S.chat);render();scrollEnd();
+  }
+}
 async function coachSend(text){
   text=text.trim();if(!text||S.thinking)return;
+  if((!sampleFn||S.coachOff)&&S.coachKey)return geminiSend(text);
   if(!sampleFn||S.coachOff){
     S.chat.push({role:"user",content:text});S.coachDraft="";S.coachErr="";
     const r=localCoach(text);S.chat.push({role:"assistant",content:r.reply,prog:r.prog,status:r.prog?"pending":null});
@@ -791,7 +826,8 @@ async function coachSend(text){
 }
 function scrollEnd(){if(S.tab==="coach")window.scrollTo(0,document.body.scrollHeight)}
 function vCoach(){
-  const local=!sampleFn||S.coachOff;
+  const gem=(!sampleFn||S.coachOff)&&!!S.coachKey;
+  const local=(!sampleFn||S.coachOff)&&!gem;
   const msgs=S.chat.map((m,i)=>{
     let h=`<div class="msg ${m.role}">${esc(m.content)}</div>`;
     if(m.prog){
@@ -802,7 +838,7 @@ function vCoach(){
     }
     return h;
   }).join("");
-  return `<div class="card stack"><div class="row" style="justify-content:space-between"><h3>Coach</h3><span class="tag">${local?"Coach intégré · sans IA":"Coach IA"}</span></div>
+  return `<div class="card stack"><div class="row" style="justify-content:space-between"><h3>Coach</h3><span class="tag">${gem?"Coach IA · Gemini":local?"Coach intégré · sans IA":"Coach IA"}</span></div>
     <p class="mut" style="margin:0">Dis-moi ce que tu veux changer : une douleur, une machine qui manque, moins de temps, plus de bras… Je te propose un nouveau programme, et tu choisis de l'appliquer ou non.${local?" Ce coach fonctionne sans internet et comprend les demandes courantes.":""}</p>
     ${S.chat.length?"":`<div class="chips">${COACH_IDEAS.map(t=>`<button type="button" class="chip" data-act="idea" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div>`}</div>
   <div class="msgs">${msgs}${S.thinking?`<div class="msg assistant think">Je réfléchis…</div>`:""}</div>
@@ -812,6 +848,11 @@ function vCoach(){
     ${S.thinking?`<button type="button" class="btn sec" data-act="stop">Stop</button>`:`<button type="submit" class="btn">Envoyer</button>`}
   </form>
   ${S.chat.length&&!S.thinking?`<button type="button" class="btn small sec" data-act="clearchat" style="align-self:center">Effacer la conversation</button>`:""}
+  ${(!sampleFn||S.coachOff)?(S.coachKey
+    ?`<button type="button" class="btn small sec" data-act="forgetkey" style="align-self:center">Désactiver le coach IA Gemini sur cet appareil</button>`
+    :`<div class="card stack"><div class="row" style="justify-content:space-between"><h3>Coach IA gratuit</h3><span class="tag">Gemini</span></div>
+      <p class="mut" style="margin:0">Entre ton code coach une seule fois : le coach répondra avec une vraie IA (Google Gemini, gratuit, nombre de messages limité par jour). Le code reste sur cet appareil.</p>
+      <div class="row"><input class="inp" id="coachKeyIn" type="password" autocomplete="off" placeholder="Code coach" aria-label="Code coach" style="flex:1;min-width:0"><button type="button" class="btn small" data-act="savekey">Activer</button></div></div>`):""}
   <div class="card stack"><div class="row" style="justify-content:space-between"><h3>Coach GPT</h3><span class="tag">ChatGPT</span></div>
     <p class="mut" style="margin:0">Copie ton résumé (séances, poids, programme) et colle-le dans ton GPT « Coach muscu » : il voit tes progrès et peut envoyer un nouveau programme directement dans l'appli.</p>
     <button type="button" class="btn sec" data-act="copysum">Copier mon résumé pour le coach GPT</button>
@@ -922,6 +963,8 @@ $("#main").addEventListener("click",e=>{
   else if(a==="resetyes"){delete S.profile.prog;S.confirmReset=false;applyProg();saveProfile();render()}
   else if(a==="move"){openMove(b.dataset.ex)}
   else if(a==="rnok"){S.remoteNote="";render()}
+  else if(a==="savekey"){const v=($("#coachKeyIn").value||"").trim();if(!v){$("#coachKeyIn").focus();return}S.coachKey=v;lsSet("coachKey",v);S.coachErr="";render()}
+  else if(a==="forgetkey"){S.coachKey="";lsSet("coachKey","");render()}
   else if(a==="copysum"){
     const txt=coachSummary(),msg=$("#sumMsg"),box=$("#sumBox");
     const fallback=()=>{box.hidden=false;box.value=txt;box.focus();box.select();msg.hidden=false;msg.textContent="Sélectionne le texte ci-dessous et copie-le."};

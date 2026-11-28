@@ -1,8 +1,12 @@
 // Serveur MCP « Carnet de muscu » pour Cloudflare Workers.
 // Il permet au plugin ChatGPT de lire et d'envoyer le programme de l'appli.
-// Aucun secret dans ce fichier : ils sont dans les « Variables and Secrets » du Worker :
-//   GITHUB_TOKEN : jeton GitHub (fine-grained, dépôt carnet-muscu, Contents: Read and write)
-//   MCP_KEY      : code secret qui termine l'adresse du serveur (/mcp/<MCP_KEY>)
+// Il sert aussi de « coach IA » gratuit pour l'appli (route /coach → Google Gemini).
+// Aucun secret dans ce fichier : ils sont dans « Runtime variables and secrets » du Worker :
+//   GITHUB_TOKEN   : jeton GitHub (fine-grained, dépôt carnet-muscu, Contents: Read and write)
+//   MCP_KEY        : code secret qui termine l'adresse du serveur MCP (/mcp/<MCP_KEY>)
+//   GEMINI_API_KEY : clé Google AI Studio (offre gratuite)
+//   COACH_KEY      : code coach, tapé une fois dans l'appli sur l'iPhone
+//   GEMINI_MODEL   : (facultatif) modèle Gemini à utiliser en premier
 
 const OWNER = "permatteobxl-svg";
 const REPO = "carnet-muscu";
@@ -128,9 +132,63 @@ async function handle(env, msg) {
   return fail(-32601, `Méthode inconnue : ${method}`);
 }
 
+// ---------- Coach IA de l'appli (Google Gemini, offre gratuite) ----------
+const APP_ORIGINS = ["https://permatteobxl-svg.github.io"];
+function coachCors(request) {
+  const o = request.headers.get("Origin") || "";
+  return {
+    "Access-Control-Allow-Origin": APP_ORIGINS.includes(o) ? o : APP_ORIGINS[0],
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-Coach-Key",
+    "Vary": "Origin"
+  };
+}
+async function coach(request, env) {
+  const h = coachCors(request);
+  const out = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", ...h } });
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
+  if (request.method !== "POST") return out({ error: "Méthode non prise en charge" }, 405);
+  if (!env.COACH_KEY || request.headers.get("X-Coach-Key") !== env.COACH_KEY) return out({ error: "Code coach incorrect.", code: "bad_key" }, 401);
+  if (!env.GEMINI_API_KEY) return out({ error: "Le serveur n'a pas de clé Gemini.", code: "no_gemini" }, 500);
+
+  let body;
+  try { body = await request.json(); } catch { return out({ error: "JSON invalide" }, 400); }
+  const system = String(body.system || "").slice(0, 24000);
+  const msgs = (Array.isArray(body.messages) ? body.messages : []).slice(-14)
+    .map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: String(m.content || "").slice(0, 4000) }] }))
+    .filter(m => m.parts[0].text);
+  if (!msgs.length || msgs[msgs.length - 1].role !== "user") return out({ error: "Message manquant" }, 400);
+
+  const models = [env.GEMINI_MODEL, "gemini-flash-latest", "gemini-flash-lite-latest"].filter(Boolean);
+  let last = { status: 0, text: "" };
+  for (const model of models) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: msgs,
+        generationConfig: { temperature: 0.6, responseMimeType: "application/json", maxOutputTokens: 4096 }
+      })
+    });
+    if (r.ok) {
+      const d = await r.json();
+      const text = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+      if (text) return out({ text, model });
+      last = { status: 502, text: "réponse vide" };
+      continue;
+    }
+    last = { status: r.status, text: (await r.text()).slice(0, 300) };
+    if (r.status === 400 || r.status === 401 || r.status === 403) break; // clé ou requête invalide : inutile d'essayer un autre modèle
+  }
+  const code = last.status === 429 ? "quota" : (last.status === 401 || last.status === 403) ? "gemini_key" : "gemini_error";
+  return out({ error: `Gemini a répondu ${last.status}`, code, detail: last.text }, last.status === 429 ? 429 : 502);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/coach") return coach(request, env);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (!env.MCP_KEY || url.pathname !== `/mcp/${env.MCP_KEY}`) {
       return new Response("Carnet de muscu : rien ici.", { status: 404, headers: CORS });
