@@ -300,7 +300,34 @@ function useLocal(msg){
   S.mode="local";
   S.sessions=lsGet("sessions")||[];
   S.profile={...S.profile,...(lsGet("profile")||{})};
-  applyProg();setStatus(msg);render();
+  applyProg();setStatus(msg);render();checkRemoteProg();
+}
+// Programme envoyé par le GPT personnalisé (fichier programme.json du dépôt GitHub)
+async function checkRemoteProg(){
+  if(!/\.github\.io$/.test(location.hostname))return;
+  const owner=location.hostname.split(".")[0],repo=location.pathname.split("/")[1]||"";
+  let j=null;
+  try{const r=await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/programme.json`,{headers:{Accept:"application/vnd.github.raw+json"},cache:"no-store"});if(r.ok)j=await r.json()}catch(e){}
+  if(!j){try{const r=await fetch("programme.json?t="+Date.now(),{cache:"no-store"});if(r.ok)j=await r.json()}catch(e){}}
+  if(!j||!j.updated||lsGet("remoteSeen")===j.updated)return;
+  let p;try{p=normalizeProg(j)}catch(e){return}
+  lsSet("remoteSeen",j.updated);
+  S.profile.prog=p;applyProg();saveProfile();S.pick=null;
+  S.remoteNote=String(j.note||"").slice(0,300)||"Ton coach GPT a mis à jour ton programme.";render();
+}
+function coachSummary(){
+  const days=(S.profile.days||[]).map(i=>JOURS[i]).join(", ")||"non définis";
+  const recent=S.sessions.slice(-12).map(s=>s.cardio?`${s.date.slice(0,10)} ${s.name||sessName(s.day)} : ${s.cardio.act} ${s.cardio.min} min`
+    :`${s.date.slice(0,10)} ${s.name||sessName(s.day)} : `+(s.ex||[]).map(e=>`${exName(e.id)} ${e.sets.map(x=>x.kg+"kg×"+x.reps).join(" ")}`).join(" ; ")).join("\n")||"aucune séance enregistrée";
+  const bw=(S.profile.bw||[]).slice(-6).map(x=>`${x.d} : ${x.kg} kg`).join(", ")||"non noté";
+  return `RÉSUMÉ CARNET DE MUSCU (${new Date().toISOString().slice(0,10)})
+Jours d'entraînement : ${days}
+Poids du corps : ${bw}
+Étirements posture cette semaine : ${postureWeek()}
+Dernières séances :
+${recent}
+Programme actuel (JSON) :
+${JSON.stringify({order:ORDER,sessions:PROG})}`;
 }
 async function init(){
   S.draft=lsGet("draft");S.chat=lsGet("chat")||[];
@@ -455,7 +482,8 @@ function vSeance(){
   let body;
   if(p.cardio){const c=cardioSuggest();body=`<ul class="exlist"><li><div class="n">${esc(c.act)}<div class="mut" style="font-size:.8rem">${esc(c.txt)}</div></div><div class="r">${c.min} min</div></li></ul>`}
   else body=`<ul class="exlist">${p.ex.map(e=>{const s=suggest(e.id);return `<li><div class="n">${esc(e.n)}<div class="mut" style="font-size:.8rem">${e.s} × ${e.lo}-${e.hi} · repos ${restTxt(e.r)}</div></div>${playBtn(e.id)}<div class="r">${s.kg!=null?`${fmt(s.kg)} kg${s.up?" ↑":""}`:`<span class="mut">à tester</span>`}</div></li>`}).join("")}</ul>`;
-  return `${vWeek()}
+  return `${S.remoteNote?`<div class="card stack" style="border-color:rgba(155,92,255,.6)"><span class="tag">Coach GPT</span><p style="margin:0"><b>Programme mis à jour.</b> ${esc(S.remoteNote)}</p><button type="button" class="btn small sec" data-act="rnok" style="align-self:flex-start">OK</button></div>`:""}
+  ${vWeek()}
   <div class="nudge">${esc(nudge())}</div>
   <div class="card stack">
     <div class="row" style="justify-content:space-between"><span class="lbl">Prochaine séance</span>
@@ -783,7 +811,12 @@ function vCoach(){
     <textarea id="coachIn" rows="1" placeholder="Écris au coach…" aria-label="Message au coach">${esc(S.coachDraft)}</textarea>
     ${S.thinking?`<button type="button" class="btn sec" data-act="stop">Stop</button>`:`<button type="submit" class="btn">Envoyer</button>`}
   </form>
-  ${S.chat.length&&!S.thinking?`<button type="button" class="btn small sec" data-act="clearchat" style="align-self:center">Effacer la conversation</button>`:""}`;
+  ${S.chat.length&&!S.thinking?`<button type="button" class="btn small sec" data-act="clearchat" style="align-self:center">Effacer la conversation</button>`:""}
+  <div class="card stack"><div class="row" style="justify-content:space-between"><h3>Coach GPT</h3><span class="tag">ChatGPT</span></div>
+    <p class="mut" style="margin:0">Copie ton résumé (séances, poids, programme) et colle-le dans ton GPT « Coach muscu » : il voit tes progrès et peut envoyer un nouveau programme directement dans l'appli.</p>
+    <button type="button" class="btn sec" data-act="copysum">Copier mon résumé pour le coach GPT</button>
+    <p class="mut" id="sumMsg" style="margin:0" hidden></p>
+    <textarea id="sumBox" class="inp" rows="4" readonly hidden style="width:100%;font-size:.75rem"></textarea></div>`;
 }
 
 // ---------- Actions ----------
@@ -888,6 +921,12 @@ $("#main").addEventListener("click",e=>{
   else if(a==="resetno"){S.confirmReset=false;render()}
   else if(a==="resetyes"){delete S.profile.prog;S.confirmReset=false;applyProg();saveProfile();render()}
   else if(a==="move"){openMove(b.dataset.ex)}
+  else if(a==="rnok"){S.remoteNote="";render()}
+  else if(a==="copysum"){
+    const txt=coachSummary(),msg=$("#sumMsg"),box=$("#sumBox");
+    const fallback=()=>{box.hidden=false;box.value=txt;box.focus();box.select();msg.hidden=false;msg.textContent="Sélectionne le texte ci-dessous et copie-le."};
+    try{navigator.clipboard.writeText(txt).then(()=>{msg.hidden=false;msg.textContent="Copié. Colle-le dans ton GPT « Coach muscu »."},fallback)}catch(e){fallback()}
+  }
   else if(a==="rtstart"){try{if(!beepCtx)beepCtx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}S.tab="seance";rtStart(0,b.dataset.l||"posture")}
   else if(a==="rtnext")rtNext();
   else if(a==="rtstop"){clearInterval(rtTimer);S.rt=null;render()}

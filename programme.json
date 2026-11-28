@@ -1,0 +1,144 @@
+{
+ "order": [
+  "HA",
+  "HB",
+  "CA"
+ ],
+ "sessions": {
+  "HA": {
+   "n": "Poussée",
+   "sub": "Muscu · pecs, épaules, triceps",
+   "c": "blue",
+   "cardio": false,
+   "ex": [
+    {
+     "id": "dc",
+     "n": "Développé couché à la barre",
+     "s": 3,
+     "lo": 6,
+     "hi": 8,
+     "r": 150,
+     "inc": 2.5,
+     "bar": true,
+     "t": "Omoplates serrées, la barre touche le bas des pecs."
+    },
+    {
+     "id": "dih",
+     "n": "Développé incliné haltères",
+     "s": 3,
+     "lo": 8,
+     "hi": 12,
+     "r": 90,
+     "inc": 2,
+     "bar": false,
+     "t": "Banc à 30°. Kg = une haltère."
+    },
+    {
+     "id": "dmh",
+     "n": "Développé militaire haltères",
+     "s": 3,
+     "lo": 8,
+     "hi": 10,
+     "r": 90,
+     "inc": 2,
+     "bar": false,
+     "t": "Assis, dos collé au banc."
+    },
+    {
+     "id": "el",
+     "n": "Élévations latérales",
+     "s": 3,
+     "lo": 12,
+     "hi": 15,
+     "r": 60,
+     "inc": 1,
+     "bar": false,
+     "t": "Jusqu'à hauteur d'épaules, sans élan."
+    },
+    {
+     "id": "etp",
+     "n": "Extension triceps poulie",
+     "s": 3,
+     "lo": 10,
+     "hi": 12,
+     "r": 60,
+     "inc": 2.5,
+     "bar": false,
+     "t": "Coudes collés au corps."
+    }
+   ]
+  },
+  "HB": {
+   "n": "Tirage",
+   "sub": "Muscu · dos, biceps, abdos",
+   "c": "red",
+   "cardio": false,
+   "ex": [
+    {
+     "id": "tr",
+     "n": "Tractions",
+     "s": 3,
+     "lo": 6,
+     "hi": 10,
+     "r": 120,
+     "inc": 2.5,
+     "bar": false,
+     "t": "Kg = lest (négatif si machine assistée)."
+    },
+    {
+     "id": "rb",
+     "n": "Rowing barre buste penché",
+     "s": 3,
+     "lo": 6,
+     "hi": 8,
+     "r": 120,
+     "inc": 2.5,
+     "bar": true,
+     "t": "Dos plat, tire vers le nombril."
+    },
+    {
+     "id": "fp",
+     "n": "Face pull à la corde",
+     "s": 3,
+     "lo": 12,
+     "hi": 15,
+     "r": 60,
+     "inc": 2.5,
+     "bar": false,
+     "t": "Tire vers le front, coudes hauts."
+    },
+    {
+     "id": "ch",
+     "n": "Curl haltères",
+     "s": 3,
+     "lo": 10,
+     "hi": 12,
+     "r": 60,
+     "inc": 1,
+     "bar": false,
+     "t": "Coudes fixes."
+    },
+    {
+     "id": "cma",
+     "n": "Crunch à la machine",
+     "s": 3,
+     "lo": 12,
+     "hi": 15,
+     "r": 45,
+     "inc": 2.5,
+     "bar": false,
+     "t": "Enroule le buste en expirant."
+    }
+   ]
+  },
+  "CA": {
+   "n": "Cardio",
+   "sub": "Endurance · jambes et cœur",
+   "c": "green",
+   "cardio": true,
+   "ex": []
+  }
+ },
+ "note": "",
+ "updated": ""
+}
