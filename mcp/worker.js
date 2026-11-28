@@ -159,18 +159,29 @@ async function coach(request, env) {
     .filter(m => m.parts[0].text);
   if (!msgs.length || msgs[msgs.length - 1].role !== "user") return out({ error: "Message manquant" }, 400);
 
-  const models = [env.GEMINI_MODEL, "gemini-flash-latest", "gemini-flash-lite-latest"].filter(Boolean);
+  const models = [env.GEMINI_MODEL, "gemini-flash-lite-latest", "gemini-flash-latest"].filter(Boolean);
   let last = { status: 0, text: "" };
+  const tried = [];
   for (const model of models) {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: msgs,
-        generationConfig: { temperature: 0.6, responseMimeType: "application/json", maxOutputTokens: 4096 }
-      })
-    });
+    let r;
+    const t0 = Date.now();
+    try {
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        signal: AbortSignal.timeout(25000),
+        headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: msgs,
+          generationConfig: { temperature: 0.6, responseMimeType: "application/json", maxOutputTokens: 4096 }
+        })
+      });
+    } catch (e) {
+      tried.push(`${model}: ${e && e.name === "TimeoutError" ? "délai dépassé" : String(e && e.message || e)} (${Date.now() - t0} ms)`);
+      last = { status: 504, text: "délai dépassé" };
+      continue;
+    }
+    tried.push(`${model}: HTTP ${r.status} (${Date.now() - t0} ms)`);
     if (r.ok) {
       const d = await r.json();
       const text = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
@@ -182,7 +193,7 @@ async function coach(request, env) {
     if (r.status === 400 || r.status === 401 || r.status === 403) break; // clé ou requête invalide : inutile d'essayer un autre modèle
   }
   const code = last.status === 429 ? "quota" : (last.status === 401 || last.status === 403) ? "gemini_key" : "gemini_error";
-  return out({ error: `Gemini a répondu ${last.status}`, code, detail: last.text }, last.status === 429 ? 429 : 502);
+  return out({ error: `Gemini a répondu ${last.status}`, code, detail: last.text, tried }, last.status === 429 ? 429 : 502);
 }
 
 export default {
