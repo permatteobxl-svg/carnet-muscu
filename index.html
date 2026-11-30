@@ -76,8 +76,8 @@ main.stack{gap:26px}
 .btn.sec{background:var(--surf2);color:var(--fg);box-shadow:var(--raise)}
 .btn.small{width:auto;padding:9px 16px;font-size:.84rem}
 .btn.danger{background:#E58AAE;color:var(--on-accent);box-shadow:none}
-.play{flex:none;display:inline-grid;place-items:center;width:36px;height:36px;border:0;border-radius:50%;background:var(--soft);color:var(--accent);font-size:0;cursor:pointer}
-.play::before{content:"";width:0;height:0;border-left:9px solid currentColor;border-top:6px solid transparent;border-bottom:6px solid transparent;margin-left:3px}
+.play{flex:none;display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border:0;border-radius:50%;background:var(--soft);color:var(--accent);font-size:0;line-height:0;cursor:pointer}
+.play::before{content:"";display:block;width:0;height:0;border-left:11px solid currentColor;border-top:7px solid transparent;border-bottom:7px solid transparent;transform:translateX(2px)}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ex .head{display:flex;justify-content:space-between;gap:10px;align-items:center}
 .ex .sug{font-size:.84rem;color:var(--mut);margin:6px 0 4px}
@@ -293,7 +293,7 @@ function estMin(p){if(p.cardio)return 40;return Math.round(5+p.ex.reduce((a,e)=>
 const EXIMG={"dc":"Barbell_Bench_Press_-_Medium_Grip","dih":"Incline_Dumbbell_Press","dmh":"Seated_Dumbbell_Press","el":"Side_Lateral_Raise","etp":"Triceps_Pushdown","tr":"Pullups","rb":"Bent_Over_Barbell_Row","fp":"Face_Pull","ch":"Dumbbell_Bicep_Curl","cma":"Ab_Crunch_Machine","crp":"Ab_Crunch_Machine","cm":"Hammer_Curls","tv":"Wide-Grip_Lat_Pulldown","rap":"Seated_Cable_Rows","pd":"Butterfly","baf":"EZ-Bar_Skullcrusher","dcn":"Dumbbell_Bench_Press","dim":"Leverage_Incline_Chest_Press","dmm":"Machine_Shoulder_Military_Press","elc":"Cable_Seated_Lateral_Raise","etc":"Triceps_Pushdown_-_Rope_Attachment","rmp":"Seated_Cable_Rows","oi":"Reverse_Machine_Flyes","cpu":"Machine_Preacher_Curls","ep":"Cable_Crossover","rgc":"Knee_Hip_Raise_On_Parallel_Bars","st:chin":"Chin_To_Chest_Stretch","st:pec":"Chest_And_Front_Of_Shoulder_Stretch","st:catcow":"Cat_Stretch","st:thor":"Upper_Back_Stretch","st:hipflex":"Kneeling_Hip_Flexor","st:bridge":"Butt_Lift_Bridge","st:crossarm":"Shoulder_Stretch","st:triceps":"Triceps_Stretch","st:lat":"Standing_Lateral_Stretch","st:pecgym":"Chest_And_Front_Of_Shoulder_Stretch","st:angels":"Arm_Circles","cardio:Vélo":"Recumbent_Bike","cardio:Tapis incliné":"Walking_Treadmill","cardio:Rameur":"Rowing_Stationary","cardio:Elliptique":"Elliptical_Trainer","cardio:Course":"Running_Treadmill","cardio:Escalier":"Stairmaster"};
 const IMG_BASE="https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/";
 function imgStage(id){const b=IMG_BASE+EXIMG[id]+"/";return `<div class="anim"><img src="${b}0.jpg" alt=""><img src="${b}1.jpg" alt="" class="b"></div><div class="credit">Photos libres : free-exercise-db</div>`}
-const playBtn=id=>EXIMG[id]||(MOVES_OK&&moveFor(id))?`<button type="button" class="play" data-act="move" data-ex="${esc(id)}">Mouvement</button>`:"";
+const playBtn=id=>EXIMG[id]||(MOVES_OK&&moveFor(id))?`<button type="button" class="play" data-act="move" data-ex="${esc(id)}" aria-label="Voir le mouvement"></button>`:"";
 
 // ---------- Stockage ----------
 function setStatus(t){$("#status").textContent=t}
