@@ -1083,6 +1083,16 @@ $("#main").addEventListener("click",e=>{
   }
 });
 applyProg();render();init();
+// Mise à jour automatique : si une version plus récente est en ligne, on recharge (une fois par session)
+const APP_VERSION="2026-11-30c";
+(async()=>{
+  if(!/github\.io$/.test(location.hostname))return;
+  try{
+    const r=await fetch(location.pathname+"?v="+Date.now(),{cache:"no-store"});
+    const t=await r.text();const m=t.match(/APP_VERSION="([^"]+)"/);
+    if(m&&m[1]!==APP_VERSION&&sessionStorage.getItem("reloadedFor")!==m[1]){sessionStorage.setItem("reloadedFor",m[1]);location.replace(location.pathname+"?v="+m[1])}
+  }catch(e){}
+})();
 </script>
 <script>
 // ---------- 3D : mannequin animé + haltère du haut de page ----------
