@@ -2,7 +2,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Muscu"><meta name="theme-color" content="#06061A">
+<meta name="apple-mobile-web-app-title" content="Muscu"><meta name="theme-color" content="#130C1E">
 <link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-180.png"><link rel="manifest" href="manifest.json">
 <style>html,body{margin:0}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}img{max-width:100%}[hidden]{display:none!important}</style>
 </head><body>
@@ -363,34 +363,42 @@ function useLocal(msg){
 
 // ---------- Firebase (version iPhone) : connexion Google, sauvegarde synchronisée, coach Gemini ----------
 const FB_CONFIG={apiKey:"AIzaSyC64K4U6R4sWUmeciJUPOtNs6D6UAFdKsw",authDomain:"carnet-muscu-48d8f.firebaseapp.com",projectId:"carnet-muscu-48d8f",storageBucket:"carnet-muscu-48d8f.firebasestorage.app",messagingSenderId:"138453884880",appId:"1:138453884880:web:9ea214072d801bdefee3d5"};
-const GEMINI_MODELS=["gemini-flash-lite-latest","gemini-2.5-flash-lite","gemini-flash-latest"];
+// Coach IA : clé Gemini personnelle (aistudio.google.com/apikey), stockée dans le profil privé. Plus de Firebase AI Logic ni d'App Check.
+const GEMINI_MODELS=["gemini-3.5-flash-lite","gemini-flash-lite-latest"];
+async function appelGemini(cle,system,turns,signal){
+  if(!cle)throw Object.assign(new Error("pas de clé"),{code:"no_key"});
+  const contents=turns.map(t=>({role:t.role==="assistant"?"model":"user",parts:[{text:String(t.content)}]}));
+  let last;
+  for(const m of GEMINI_MODELS){
+    let r;
+    try{r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,{method:"POST",signal,
+      headers:{"Content-Type":"application/json","x-goog-api-key":cle},
+      body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents,generationConfig:{responseMimeType:"application/json",temperature:.6}})})}
+    catch(e){if(e.name==="AbortError")throw e;throw Object.assign(new Error("réseau"),{code:"reseau"})}
+    if(r.ok){const j=await r.json();return (j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join("")}
+    const t=await r.text();
+    if(r.status===404){last=Object.assign(new Error(t),{code:"reseau"});continue}
+    if(r.status===429||/RESOURCE_EXHAUSTED|quota/i.test(t))throw Object.assign(new Error(t),{code:"quota"});
+    if(r.status===403||r.status===401||/API_KEY_INVALID|API key/i.test(t))throw Object.assign(new Error(t),{code:"bad_key"});
+    last=Object.assign(new Error(t),{code:"reseau"});
+  }
+  throw last;
+}
 async function startFirebase(){
   if(!/(github\.io|\.web\.app|firebaseapp\.com|localhost|127\.0\.0\.1)$/.test(location.hostname))return;
   try{
     const V="https://www.gstatic.com/firebasejs/13.4.0/firebase-";
-    const [A,Au,F,AI]=await Promise.all(["app","auth","firestore","ai"].map(m=>import(V+m+".js")));
-    const app=A.initializeApp(FB_CONFIG);
-    const auth=Au.getAuth(app),db=F.getFirestore(app),ai=AI.getAI(app,{backend:new AI.GoogleAIBackend()});
+    const [A,Au,F]=await Promise.all(["app","auth","firestore"].map(m=>import(V+m+".js")));
+    // sur Firebase Hosting, la connexion Google passe par le même domaine que l'appli (indispensable sur iPhone)
+    const cfg={...FB_CONFIG};if(/\.(web\.app|firebaseapp\.com)$/.test(location.hostname))cfg.authDomain=location.hostname;
+    const app=A.initializeApp(cfg);
+    const auth=Au.getAuth(app),db=F.getFirestore(app);
     const u=()=>auth.currentUser;
     window.FB={
-      ask:async(system,turns)=>{
-        const contents=turns.map(t=>({role:t.role==="assistant"?"model":"user",parts:[{text:String(t.content)}]}));
-        let last;
-        for(const name of GEMINI_MODELS){
-          try{
-            const m=AI.getGenerativeModel(ai,{model:name,systemInstruction:system,generationConfig:{responseMimeType:"application/json",temperature:0.6}});
-            const r=await Promise.race([m.generateContent({contents}),new Promise((_,rej)=>setTimeout(()=>rej(Object.assign(new Error("délai dépassé"),{code:"timeout"})),30000))]);
-            return r.response.text();
-          }catch(e){
-            last=e;const s=String((e&&(e.message||e.code))||e);
-            if(/429|RESOURCE_EXHAUSTED|quota/i.test(s)){e.code="quota";continue}
-            if(/app.?check|PERMISSION_DENIED|API key|401|403/i.test(s)){e.code="gemini_key";throw e}
-          }
-        }
-        throw last;
-      },
       signIn:async()=>{
         const p=new Au.GoogleAuthProvider();
+        // appli installée sur l'écran d'accueil : redirection (les fenêtres popup y sont bloquées)
+        if(window.matchMedia("(display-mode: standalone)").matches||navigator.standalone)return Au.signInWithRedirect(auth,p);
         try{await Au.signInWithPopup(auth,p)}
         catch(e){if(/popup|operation-not-supported|web-storage/i.test(e.code||""))await Au.signInWithRedirect(auth,p);else throw e}
       },
@@ -469,7 +477,14 @@ ${JSON.stringify({order:ORDER,sessions:PROG})}`;
 }
 async function init(){
   S.draft=lsGet("draft");S.chat=lsGet("chat")||[];
-  if(!window.claude||!window.claude.use){S.coachOff=true;useLocal("Enregistré sur cet appareil");startFirebase();return}
+  if(!window.claude||!window.claude.use){
+    S.coachOff=true;useLocal("Enregistré sur cet appareil");
+    if(location.hash.startsWith("#import=")){
+      const m=importData(decodeURIComponent(location.hash.slice(8)));
+      try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}
+      setStatus(m);
+    }
+    startFirebase();return}
   window.claude.use("sample").then(f=>{sampleFn=f;if(!f)S.coachOff=true;if(S.tab==="coach")render()}).catch(()=>{S.coachOff=true});
   try{
     const [d,u]=await Promise.all([window.claude.use("db"),window.claude.use("user")]);
@@ -622,6 +637,7 @@ function vSeance(){
   if(p.cardio){const c=cardioSuggest();body=`<ul class="exlist"><li><div class="n">${esc(c.act)}<div class="mut" style="font-size:.8rem">${esc(c.txt)}</div></div><div class="r">${c.min} min</div></li></ul>`}
   else body=`<ul class="exlist">${p.ex.map(e=>{const s=suggest(e.id);return `<li><div class="n">${esc(e.n)}<div class="mut" style="font-size:.8rem">${e.s} × ${e.lo}-${e.hi}</div></div>${playBtn(e.id)}<div class="r">${s.kg!=null?`${fmt(s.kg)} kg${s.up?" ↑":""}`:`<span class="mut">à tester</span>`}</div></li>`}).join("")}</ul>`;
   return `${S.remoteNote?`<div class="card stack" style="border-color:rgba(155,92,255,.6)"><span class="tag">Coach GPT</span><p style="margin:0"><b>Programme mis à jour.</b> ${esc(S.remoteNote)}</p><button type="button" class="btn small sec" data-act="rnok" style="align-self:flex-start">OK</button></div>`:""}
+  ${vMove()}
   ${vAccountCard()}
   ${vWeek()}
   <div class="nudge">${esc(nudge())}</div>
@@ -813,9 +829,51 @@ function vNutrition(){
   </div>`;
 }
 // ---------- Réglages (dans l'onglet Coach) : programme, jours, rappels, compte ----------
+// ---------- Transfert des données (changement d'adresse ou d'appareil) ----------
+const NEW_URL="https://carnet-muscu-48d8f.firebaseapp.com/";
+function exportData(){
+  const profile={};for(const [k,v] of Object.entries(S.profile))if(k!=="cleIA")profile[k]=v;
+  return btoa(unescape(encodeURIComponent(JSON.stringify({v:1,sessions:S.sessions,profile}))));
+}
+function importData(raw){
+  let d;try{d=JSON.parse(decodeURIComponent(escape(atob(String(raw||"").trim()))))}catch(e){return "Ces données sont illisibles. Recopie-les en entier."}
+  if(!d||!Array.isArray(d.sessions))return "Ces données sont illisibles. Recopie-les en entier.";
+  const fresh=!S.sessions.length,have=new Set(S.sessions.map(x=>x.id));let n=0;
+  for(const x of d.sessions)if(x&&typeof x.id==="string"&&typeof x.date==="string"&&!have.has(x.id)){saveSession(x);n++}
+  const P=d.profile&&typeof d.profile==="object"?d.profile:{};let ch=false;
+  for(const [k,v] of Object.entries(P)){
+    if(k==="cleIA")continue;const cur=S.profile[k];
+    const empty=cur==null||(Array.isArray(cur)&&!cur.length)||(typeof cur==="object"&&!Array.isArray(cur)&&!Object.keys(cur).length);
+    if(fresh||empty){S.profile[k]=v;ch=true}
+  }
+  if(ch){applyProg();saveProfile()}
+  render();
+  return n?`${n} séance${n>1?"s":""} transférée${n>1?"s":""}.`:"Rien de nouveau à transférer.";
+}
+function vMove(){
+  if(!/github\.io$/.test(location.hostname))return "";
+  return `<div class="card stack"><h3>Le Carnet déménage</h3>
+    <p class="mut" style="margin:0;font-size:.86rem">Nouvelle adresse, avec une connexion Google qui marche sur iPhone. Tes séances suivent.</p>
+    <a class="btn small" style="align-self:flex-start;text-decoration:none" href="${NEW_URL}#import=${encodeURIComponent(exportData())}" target="_blank" rel="noopener">Ouvrir la nouvelle appli</a></div>`;
+}
 function vSettings(){
   const days=S.profile.days||[],custom=!!S.profile.prog;
-  return `<details class="card"><summary><h3>Ton programme</h3></summary><div class="stack">
+  return `<details class="card"${S.gemMsg?" open":""}><summary><h3>Coach IA</h3></summary><div class="stack">
+    ${S.profile.cleIA?`<p class="mut" style="margin:0;font-size:.86rem">Ta clé Gemini est enregistrée : le coach répond avec l'IA.</p>
+      <button type="button" class="btn small sec" data-act="gemdel" style="align-self:flex-start">Retirer la clé</button>`
+    :`<p class="mut" style="margin:0;font-size:.86rem">Pour un coach IA gratuit, crée ta clé sur <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent)">aistudio.google.com/apikey</a> (« Créer une clé API »), puis colle-la ici.</p>
+      <label class="field"><input id="gemKey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Clé Gemini" aria-label="Clé Gemini"></label>
+      <button type="button" class="btn small" data-act="gemsave" style="align-self:flex-start">Enregistrer</button>`}
+    ${S.gemMsg?`<p class="mut" style="margin:0;font-size:.84rem">${esc(S.gemMsg)}</p>`:""}
+  </div></details>
+  <details class="card"${S.impMsg?" open":""}><summary><h3>Transférer mes données</h3></summary><div class="stack">
+    <p class="mut" style="margin:0;font-size:.86rem">Pour retrouver tes séances sur une autre adresse ou un autre appareil : copie ici, colle là-bas.</p>
+    <button type="button" class="btn small sec" data-act="exp" style="align-self:flex-start">Copier mes données</button>
+    <textarea id="impTxt" class="inp" rows="3" placeholder="Colle ici des données copiées" aria-label="Données à importer" style="width:100%;resize:vertical"></textarea>
+    <button type="button" class="btn small" data-act="imp" style="align-self:flex-start">Importer</button>
+    ${S.impMsg?`<p class="mut" style="margin:0;font-size:.84rem">${esc(S.impMsg)}</p>`:""}
+  </div></details>
+  <details class="card"><summary><h3>Ton programme</h3></summary><div class="stack">
     ${custom?`<span class="tag" style="align-self:flex-start">Modifié avec le coach</span>`:""}
     <p class="mut" style="margin:0;font-size:.86rem">Ordre : <b>${ORDER.map(k=>esc(PROG[k].n)).join(" → ")}</b>. Monte la charge quand toutes les séries atteignent le haut de la fourchette.</p>
     ${ORDER.map(k=>{const p=PROG[k];return `<div class="stack" style="gap:6px"><div class="sess-head">${plateDot(k)}<div><h3>${esc(p.n)}</h3><div class="mut" style="font-size:.8rem">≈ ${estMin(p)} min</div></div></div>
@@ -972,7 +1030,7 @@ function localCoach(text){
     else if(/trop dur|fatigue|epuise|courbature/.test(t))tips.push("Si c'est trop dur : baisse la charge de 10 %, garde la technique propre, et dors au moins 7 h. Les courbatures passent en 2 à 3 jours.");
     else if(/seance|fois par semaine|jours?/.test(t)&&/\d/.test(t))tips.push("Le nombre de séances par semaine se règle en touchant les jours de la semaine sur l'écran Séance, ou dans « Jours et rappels » en haut de cet onglet. Les séances tournent toujours dans le même ordre.");
     else if(/proteine|manger|nutrition|repas/.test(t))tips.push("Pour prendre du muscle : environ 1,6 g de protéines par kg de poids du corps par jour, réparties sur 3 ou 4 repas, et un léger surplus de calories.");
-    if(!tips.length)return {reply:"Je suis le coach intégré, sans IA : je comprends les demandes courantes. Par exemple « j'ai mal à l'épaule », « plus de bras », « je n'ai que 30 min », « remplace les tractions », « plus de cardio ». Pour une question plus libre, utilise le coach IA sur claude.ai.",prog:null};
+    if(!tips.length)return {reply:"Je suis le coach intégré, sans IA : je comprends les demandes courantes. Par exemple « j'ai mal à l'épaule », « plus de bras », « je n'ai que 30 min », « remplace les tractions », « plus de cardio ». Pour une question plus libre, ajoute ta clé Gemini gratuite dans « Coach IA », en haut de cet onglet.",prog:null};
     return {reply:tips.join("\n"),prog:null};
   }
   let p=null;try{p=normalizeProg(prog)}catch(e){return {reply:"Je n'ai pas réussi à adapter le programme. Reformule ta demande.",prog:null}}
@@ -994,7 +1052,7 @@ async function geminiSend(text){
   try{
     const turns=S.chat.slice(-12).map(m=>({role:m.role,content:m.role==="assistant"&&m.prog?`${m.content}\n[J'ai proposé une nouvelle version du programme${m.status==="applied"?", qu'il a appliquée":m.status==="ignored"?", qu'il a refusée":""}.]`:m.content}));
     while(turns.length&&turns[0].role!=="user")turns.shift();
-    const d={text:await FB.ask(coachRules(),turns)};
+    const d={text:await appelGemini(S.profile.cleIA,coachRules(),turns,coachCtl.signal)};
     const j=parseLoose(d.text);
     let reply=j&&typeof j.reply==="string"&&j.reply.trim()?j.reply.trim():(j?"C'est noté.":String(d.text||"").slice(0,1500)),prog=null;
     if(j&&j.program){try{prog=normalizeProg(j.program)}catch(e){reply+="\n\n(Ma proposition de programme n'était pas valide. Redemande-moi.)"}}
@@ -1002,14 +1060,14 @@ async function geminiSend(text){
   }catch(e){
     if(e.name==="AbortError"){const last=S.chat.pop();S.coachDraft=last?last.content:""}
     else if(e.code==="quota"){const r=localCoach(text);S.chat.push({role:"assistant",content:"Quota gratuit de Gemini atteint pour aujourd'hui : je réponds avec le coach intégré.\n\n"+r.reply,prog:r.prog,status:r.prog?"pending":null})}
-    else{const last=S.chat.pop();S.coachDraft=last?last.content:"";S.coachErr=e.code==="gemini_key"||e.code==="no_gemini"?"Le serveur n'arrive pas à utiliser la clé Gemini. Vérifie GEMINI_API_KEY dans Cloudflare.":"Le coach IA ne répond pas (connexion ou serveur). Réessaie dans un moment."}
+    else{const last=S.chat.pop();S.coachDraft=last?last.content:"";S.coachErr=e.code==="bad_key"?"Ta clé Gemini ne marche pas. Vérifie-la dans « Coach IA » en haut de cet onglet.":e.code==="no_key"?"Ajoute ta clé Gemini dans « Coach IA » en haut de cet onglet.":"Le coach IA ne répond pas (connexion). Réessaie dans un moment."}
   }finally{
     S.thinking=false;S.chat=S.chat.slice(-30);lsSet("chat",S.chat);render();scrollEnd();
   }
 }
 async function coachSend(text){
   text=text.trim();if(!text||S.thinking)return;
-  if((!sampleFn||S.coachOff)&&window.FB)return geminiSend(text);
+  if((!sampleFn||S.coachOff)&&S.profile.cleIA)return geminiSend(text);
   if(!sampleFn||S.coachOff){
     S.chat.push({role:"user",content:text});S.coachDraft="";S.coachErr="";
     const r=localCoach(text);S.chat.push({role:"assistant",content:r.reply,prog:r.prog,status:r.prog?"pending":null});
@@ -1033,7 +1091,7 @@ async function coachSend(text){
 }
 function scrollEnd(){if(S.tab==="coach")window.scrollTo(0,document.body.scrollHeight)}
 function vCoach(){
-  const gem=(!sampleFn||S.coachOff)&&!!window.FB;
+  const gem=(!sampleFn||S.coachOff)&&!!S.profile.cleIA;
   const local=(!sampleFn||S.coachOff)&&!gem;
   const msgs=S.chat.map((m,i)=>{
     let h=`<div class="msg ${m.role}">${esc(m.content)}</div>`;
@@ -1055,7 +1113,7 @@ function vCoach(){
     ${S.thinking?`<button type="button" class="btn sec" data-act="stop">Stop</button>`:`<button type="submit" class="btn">Envoyer</button>`}
   </form>
   ${S.chat.length&&!S.thinking?`<button type="button" class="btn small sec" data-act="clearchat" style="align-self:center">Effacer la conversation</button>`:""}
-  ${gem?`<p class="mut" style="margin:0;font-size:.8rem;text-align:center">Coach Google Gemini, gratuit avec un nombre de messages limité par jour. Ne lui donne pas d'informations médicales personnelles.</p>`:""}`;
+  ${gem?`<p class="mut" style="margin:0;font-size:.8rem;text-align:center">Coach Google Gemini avec ta clé gratuite, nombre de messages limité par jour. Ne lui donne pas d'informations médicales personnelles.</p>`:""}`;
 }
 
 // ---------- Actions ----------
@@ -1165,6 +1223,21 @@ $("#main").addEventListener("click",e=>{
   else if(a==="delno"){S.confirmDel=null;render()}
   else if(a==="delyes"){deleteSession(b.dataset.id);S.confirmDel=null;render()}
   else if(a==="food"){const f=FOODS[+b.dataset.i];if(f)addFood(f)}
+  else if(a==="gemsave"){
+    const v=($("#gemKey").value||"").trim();if(!v){$("#gemKey").focus();return}
+    S.gemMsg="Vérification de la clé…";render();
+    appelGemini(v,'Réponds uniquement {"ok":true}.',[{role:"user",content:"test"}])
+      .then(()=>{S.profile.cleIA=v;saveProfile();S.gemMsg="C'est bon, ta clé marche.";render()})
+      .catch(e=>{if(e.code==="quota"){S.profile.cleIA=v;saveProfile();S.gemMsg="Clé enregistrée (quota du jour déjà atteint, réessaie demain)."}
+        else S.gemMsg=e.code==="bad_key"?"Cette clé ne marche pas. Vérifie-la.":"Pas de connexion. Réessaie.";render()});
+  }
+  else if(a==="gemdel"){delete S.profile.cleIA;saveProfile();S.gemMsg="Clé retirée.";render()}
+  else if(a==="exp"){
+    const txt=exportData(),box=$("#impTxt");
+    const fb=()=>{box.value=txt;box.focus();box.select();S.impMsg="Sélectionne le texte et copie-le.";};
+    try{navigator.clipboard.writeText(txt).then(()=>{S.impMsg="Copié. Colle-le dans « Transférer mes données » sur l'autre appli.";render()},()=>{fb()})}catch(e){fb()}
+  }
+  else if(a==="imp"){S.impMsg=importData($("#impTxt").value);render()}
   else if(a==="fooddel"){const k=todayKey(),food={...(S.profile.food||{})};food[k]=(food[k]||[]).filter((_,i)=>i!==+b.dataset.i);S.profile.food=food;saveProfile();render()}
   else if(a==="sex"){S.profile.nutri={...nutri(),sex:b.dataset.s==="f"?"f":"m"};saveProfile();render()}
   else if(a==="reset"){S.confirmReset=true;render()}
@@ -1199,10 +1272,13 @@ $("#main").addEventListener("click",e=>{
   }
 });
 applyProg();render();init();
+// Pas de zoom au pincement : Safari iOS ignore user-scalable=no
+["gesturestart","gesturechange","gestureend"].forEach(ev=>document.addEventListener(ev,e=>e.preventDefault(),{passive:false}));
+document.addEventListener("touchmove",e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
 // Mise à jour automatique : si une version plus récente est en ligne, on recharge (une fois par session)
-const APP_VERSION="2026-12-02f";
+const APP_VERSION="2026-12-03a";
 (async()=>{
-  if(!/github\.io$/.test(location.hostname))return;
+  if(!/(github\.io|\.web\.app|firebaseapp\.com)$/.test(location.hostname))return;
   try{
     const r=await fetch(location.pathname+"?v="+Date.now(),{cache:"no-store"});
     const t=await r.text();const m=t.match(/APP_VERSION="([^"]+)"/);
