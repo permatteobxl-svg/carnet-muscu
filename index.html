@@ -863,7 +863,7 @@ function vNutrition(){
     return `<div class="${k===tk?"td":""}"><svg viewBox="0 0 120 120" aria-hidden="true">${ring(46,f,f>=1?"var(--accent)":"#8F72E6",20)}${f>=1?`<text x="60" y="72" text-anchor="middle" font-size="36" fill="var(--accent)" font-weight="700">✓</text>`:""}</svg><span>${j[0]}</span></div>`}).join("");
   return `<div class="card stack">${donut}${msg?`<p class="nudge" style="text-align:center;margin:0">${esc(msg)}</p>`:""}</div>
   <div class="card stack"><h3>Ajouter</h3>
-    <div class="chips">${ADD_MODES.map(([m,l])=>`<button type="button" class="chip" data-act="addmode" data-m="${m}" aria-pressed="${S.addMode===m}">${l}</button>`).join("")}</div>
+    <div class="chips" style="justify-content:center">${ADD_MODES.map(([m,l])=>`<button type="button" class="chip" data-act="addmode" data-m="${m}" aria-pressed="${S.addMode===m}">${l}</button>`).join("")}</div>
     ${S.addMode==="photo"?`${S.iaImg?`<img src="${S.iaImg}" alt="Ta photo" style="width:100%;max-height:220px;object-fit:cover;border-radius:22px">`:""}
       <label class="btn sec" style="text-align:center">${S.iaImg?"Reprendre une photo":"Prendre une photo"}<input type="file" id="mealPhoto" accept="image/*" capture="environment" hidden></label>
       <p class="mut" style="margin:0;font-size:.8rem">L'IA reconnaît les aliments et estime les quantités.</p>`
@@ -1353,7 +1353,7 @@ applyProg();render();init();
 ["gesturestart","gesturechange","gestureend"].forEach(ev=>document.addEventListener(ev,e=>e.preventDefault(),{passive:false}));
 document.addEventListener("touchmove",e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
 // Mise à jour automatique : si une version plus récente est en ligne, on recharge (une fois par session)
-const APP_VERSION="2026-12-03c";
+const APP_VERSION="2026-12-03d";
 (async()=>{
   if(!/(github\.io|\.web\.app|firebaseapp\.com)$/.test(location.hostname))return;
   try{
@@ -1645,6 +1645,10 @@ try{
   // coiffe de l'épaule (ferme le bout du bras)
   const cap=new T.Mesh(new T.SphereGeometry(1,40,30),flesh);cap.scale.set(.42,.47,.42);cap.position.copy(SH);
   const arm=new T.Group();arm.add(armMesh,fist,cap);hs.add(arm);
+  // le bras calculé reste caché pendant le chargement du modèle : il ne sert qu'en secours si le modèle n'arrive pas
+  armMesh.visible=fist.visible=cap.visible=false;
+  const showFallback=()=>{if(!glb)armMesh.visible=fist.visible=cap.visible=true};
+  const fallbackTimer=setTimeout(showFallback,15000);
   // Modèle Blender (biceps.glb : squelette upper/fore, formes « flex » et « thin », texture de veines). Le bras calculé reste en secours.
   let glb=null;const GLB_FIX=.47; // avant-bras du modèle penché de 27° : redressé à la verticale (coude à 90°)
   if(T.GLTFLoader)new T.GLTFLoader().load("biceps.glb",gl=>{
@@ -1658,8 +1662,9 @@ try{
     const q=fore.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(arm.getWorldQuaternion(new T.Quaternion()));
     glb={root:gl.scene,sm,skin,fore,rest:fore.quaternion.clone(),axis:new T.Vector3(0,0,1).applyQuaternion(q).normalize(),
       iF:sm.morphTargetDictionary.flex,iT:sm.morphTargetDictionary.thin};
-    armMesh.visible=fist.visible=cap.visible=false;
-  },undefined,e=>console.warn("biceps.glb",e));
+    armMesh.visible=fist.visible=cap.visible=false;clearTimeout(fallbackTimer);
+  },undefined,e=>{console.warn("biceps.glb",e);clearTimeout(fallbackTimer);showFallback()});
+  else showFallback();
   arm.position.set(-.55,0,0);arm.rotation.set(.12,-.35,0);
   hr.setSize(W0,H0,false);
   const live=new T.Color(0x7650DE),dead=new T.Color(0x4A4A4C);
@@ -1718,7 +1723,7 @@ try{
       if(glb.iF!=null)mi[glb.iF]=Math.max(-.8,Math.min(1.5,((.14+.26*bs)-.3)/.26))*(1-th0);
       if(glb.iT!=null)mi[glb.iT]=th0;
       glb.skin.color.copy(flesh.color);glb.skin.emissiveIntensity=flesh.emissiveIntensity;glb.skin.clearcoat=.3*(1-th0);
-    }else{
+    }else if(armMesh.visible){
       buildArm({b:(.12+.22*bs)*(1-.85*th0),t,wob:poke*.012,thin:th0});
       const fs=1-.3*th0;fist.scale.set(fs,fs,fs);cap.scale.set(.42*(1-.4*th0),.47*(1-.4*th0),.42*(1-.4*th0));
       const wr=new T.Vector3().copy(dF).multiplyScalar(LF+.24);fist.position.copy(wr);fist.rotation.z=ang;
