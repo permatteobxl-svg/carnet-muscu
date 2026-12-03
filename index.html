@@ -863,7 +863,7 @@ function vNutrition(){
     return `<div class="${k===tk?"td":""}"><svg viewBox="0 0 120 120" aria-hidden="true">${ring(46,f,f>=1?"var(--accent)":"#8F72E6",20)}${f>=1?`<text x="60" y="72" text-anchor="middle" font-size="36" fill="var(--accent)" font-weight="700">✓</text>`:""}</svg><span>${j[0]}</span></div>`}).join("");
   return `<div class="card stack">${donut}${msg?`<p class="nudge" style="text-align:center;margin:0">${esc(msg)}</p>`:""}</div>
   <div class="card stack"><h3>Ajouter</h3>
-    <div class="chips" style="justify-content:center">${ADD_MODES.map(([m,l])=>`<button type="button" class="chip" data-act="addmode" data-m="${m}" aria-pressed="${S.addMode===m}">${l}</button>`).join("")}</div>
+    <div class="chips" style="flex-wrap:nowrap">${ADD_MODES.map(([m,l])=>`<button type="button" class="chip" style="flex:1;justify-content:center" data-act="addmode" data-m="${m}" aria-pressed="${S.addMode===m}">${l}</button>`).join("")}</div>
     ${S.addMode==="photo"?`${S.iaImg?`<img src="${S.iaImg}" alt="Ta photo" style="width:100%;max-height:220px;object-fit:cover;border-radius:22px">`:""}
       <label class="btn sec" style="text-align:center">${S.iaImg?"Reprendre une photo":"Prendre une photo"}<input type="file" id="mealPhoto" accept="image/*" capture="environment" hidden></label>
       <p class="mut" style="margin:0;font-size:.8rem">L'IA reconnaît les aliments et estime les quantités.</p>`
@@ -1353,7 +1353,7 @@ applyProg();render();init();
 ["gesturestart","gesturechange","gestureend"].forEach(ev=>document.addEventListener(ev,e=>e.preventDefault(),{passive:false}));
 document.addEventListener("touchmove",e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
 // Mise à jour automatique : si une version plus récente est en ligne, on recharge (une fois par session)
-const APP_VERSION="2026-12-03d";
+const APP_VERSION="2026-12-03e";
 (async()=>{
   if(!/(github\.io|\.web\.app|firebaseapp\.com)$/.test(location.hostname))return;
   try{
