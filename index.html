@@ -1353,7 +1353,7 @@ applyProg();render();init();
 ["gesturestart","gesturechange","gestureend"].forEach(ev=>document.addEventListener(ev,e=>e.preventDefault(),{passive:false}));
 document.addEventListener("touchmove",e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
 // Mise à jour automatique : si une version plus récente est en ligne, on recharge (une fois par session)
-const APP_VERSION="2026-12-03e";
+const APP_VERSION="2026-12-07a";
 (async()=>{
   if(!/(github\.io|\.web\.app|firebaseapp\.com)$/.test(location.hostname))return;
   try{
