@@ -117,6 +117,10 @@ print("SHOULDER cap r", shR)
 
 # ---------- poing ----------
 fist = import_join(FIST, "fist")
+# le modèle est une main gauche : miroir en X (paume -Y et axe du poignet inchangés) pour en faire une main droite,
+# sinon le pouce se retrouve côté caméra au lieu du petit doigt
+for v in fist.verts: v.co.x = -v.co.x
+bmesh.ops.reverse_faces(fist, faces=fist.faces[:])
 FPa = np.array([v.co for v in fist.verts]); z0 = FPa[:, 2].min(); Hz = FPa[:, 2].max() - z0
 cs = []
 for z in np.linspace(z0 + .08 * Hz, z0 + .3 * Hz, 8):
@@ -156,6 +160,7 @@ for extra in (0, math.pi):
     if best_q is None or sc_ > best_q[0]: best_q = (sc_, qq)
 q2 = best_q[1]
 R = (q2 @ q1).to_matrix().to_4x4()
+print("PALM", (q2 @ q1) @ Vector((0, -1, 0)), "THUMB", (q2 @ q1) @ Vector((1, 0, 0)))
 # le poignet du poing se pose juste au-dessus de l'ouverture : tout le bout d'avant-bras rentre dans le bras
 sink = wrist_h * s
 # le bas du poignet épouse exactement l'ovale de l'avant-bras, puis retour progressif à l'échelle uniforme vers la main
