@@ -24,9 +24,11 @@ jobs:
           workload_identity_provider: projects/138453884880/locations/global/workloadIdentityPools/carnet-github/providers/github-actions
           project_id: carnet-muscu-48d8f
           create_credentials_file: false
+          service_account: carnet-deploy@carnet-muscu-48d8f.iam.gserviceaccount.com
+          token_format: access_token
       - name: Publier et vérifier la version iPhone
         env:
-          TOKEN: ${{ steps.auth.outputs.auth_token }}
+          TOKEN: ${{ steps.auth.outputs.access_token }}
         run: |
           python3 - <<'PY'
           import os, json, gzip, hashlib, time, re
