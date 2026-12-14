@@ -1,0 +1,82 @@
+name: Firebase Hosting
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: carnet-hosting
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/138453884880/locations/global/workloadIdentityPools/carnet-github/providers/github-actions
+          project_id: carnet-muscu-48d8f
+          create_credentials_file: false
+      - name: Publier et vérifier la version iPhone
+        env:
+          TOKEN: ${{ steps.auth.outputs.auth_token }}
+        run: |
+          python3 - <<'PY'
+          import os, json, gzip, hashlib, time, re
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError
+          site = 'carnet-muscu-48d8f'
+          base = 'https://firebasehosting.googleapis.com/v1beta1/'
+          def api(path, body, method='POST'):
+              upload = isinstance(body, bytes)
+              if upload:
+                  assert path.startswith('https://upload-firebasehosting.googleapis.com/')
+              url = path if upload else base + path
+              headers = {'Authorization': 'Bearer ' + os.environ['TOKEN'], 'Content-Type': 'application/octet-stream' if upload else 'application/json'}
+              data = body if upload else json.dumps(body).encode()
+              try:
+                  with urlopen(Request(url, data, headers, method=method), timeout=45) as r:
+                      return {} if upload else json.load(r)
+              except HTTPError as e:
+                  print(e.code, e.read().decode()[:900])
+                  raise
+          files = {}
+          blobs = {}
+          for name in ['index.html','manifest.json','icon-180.png','icon-512.png','biceps.glb','programme.json']:
+              p = Path(name)
+              if name == 'programme.json' and not p.exists(): continue
+              assert p.is_file() and not p.is_symlink() and p.stat().st_size
+              raw = p.read_bytes()
+              if name == 'index.html':
+                  version = 'git-' + os.environ['GITHUB_SHA'][:12]
+                  html, count = re.subn(rb'const APP_VERSION="[^"]+";', ('const APP_VERSION="'+version+'";').encode(), raw)
+                  assert count == 1
+                  raw = html
+              blob = gzip.compress(raw, mtime=0)
+              key = hashlib.sha256(blob).hexdigest()
+              files['/'+name] = key
+              blobs[key] = blob
+          root = 'sites/' + site
+          config = {'headers':[{'glob':'**','headers':{'Cache-Control':'no-cache, must-revalidate'}}]}
+          v = api(root+'/versions', {'config': config})['name']
+          plan = api(v+':populateFiles', {'files':files})
+          for key in plan.get('uploadRequiredHashes', []):
+              api(plan['uploadUrl']+'/'+key, blobs[key])
+          api(v+'?updateMask=status', {'status':'FINALIZED'}, 'PATCH')
+          api(root+'/releases?versionName='+v, {'message':version})
+          for attempt in range(10):
+              with urlopen('https://'+site+'.firebaseapp.com/?v='+version+'&check='+str(attempt), timeout=15) as page:
+                  if page.read() == html:
+                      print('Version Firebase vérifiée', version)
+                      break
+              time.sleep(4)
+          else: raise RuntimeError('Version en ligne différente du fichier envoyé')
+          PY
